@@ -33,8 +33,9 @@ async function askGemini(chatId, text) {
       });
       if (r.status === 503 || r.status === 429) { await sleep(1500 * (i + 1)); continue; }
       const j = await r.json();
+      if (!r.ok) { h.pop(); return 'خطأ ' + r.status + ': ' + String(j?.error?.message || '').slice(0, 200); }
       const out = j?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '';
-      if (!out) return 'مقدرتش أجاوب على ده، جرب تسأل بطريقة تانية.';
+      if (!out) { h.pop(); return 'مفيش رد من جوجل: ' + (j?.promptFeedback?.blockReason || j?.candidates?.[0]?.finishReason || 'unknown'); }
       h.push({ role: 'model', parts: [{ text: out }] });
       history.set(chatId, h);
       return out;
