@@ -30,11 +30,32 @@ async function tg(method, body) {
   return r.json();
 }
 
+
+let modelCache = null;
+async function getModels() {
+  if (modelCache && Date.now() - modelCache.t < 600000) return modelCache.list;
+  let list = [];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': KEY } });
+    const j = await r.json();
+    list = (j.models || [])
+      .filter((x) => (x.supportedGenerationMethods || []).includes('generateContent'))
+      .map((x) => x.name.replace('models/', ''))
+      .filter((n) => /flash/.test(n) && !/image|tts|audio|live|embed|robot|computer|native|thinking|learn/.test(n))
+      .sort().reverse();
+  } catch (e) {}
+  if (process.env.GEMINI_MODEL) list.unshift(process.env.GEMINI_MODEL);
+  list = [...new Set(list)].slice(0, 4);
+  if (!list.length) list = ['gemini-3-flash-preview'];
+  modelCache = { t: Date.now(), list };
+  return list;
+}
+
 async function askGemini(chatId, text) {
   const h = history.get(chatId) || [];
   h.push({ role: 'user', parts: [{ text }] });
   while (h.length > 12) h.shift();
-  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'].filter(Boolean))];
+  const models = await getModels();
   let errs = [];
   for (const m of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
