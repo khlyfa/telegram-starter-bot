@@ -41,11 +41,11 @@ async function getModels() {
     list = (j.models || [])
       .filter((x) => (x.supportedGenerationMethods || []).includes('generateContent'))
       .map((x) => x.name.replace('models/', ''))
-      .filter((n) => /flash/.test(n) && !/image|tts|audio|live|embed|robot|computer|native|thinking|learn/.test(n))
+      .filter((n) => /flash/.test(n) && !/omni|image|tts|audio|live|embed|robot|computer|native|thinking|learn|exp/.test(n))
       .sort().reverse();
   } catch (e) {}
   if (process.env.GEMINI_MODEL) list.unshift(process.env.GEMINI_MODEL);
-  list = [...new Set(list)].slice(0, 4);
+  list = [...new Set(['gemini-3-flash-preview','gemini-3.5-flash-lite',...list])].filter((n)=>!/2\.0|2\.5/.test(n)).slice(0, 6);
   if (!list.length) list = ['gemini-3-flash-preview'];
   modelCache = { t: Date.now(), list };
   return list;
