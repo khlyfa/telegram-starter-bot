@@ -34,8 +34,8 @@ async function askGemini(chatId, text) {
   const h = history.get(chatId) || [];
   h.push({ role: 'user', parts: [{ text }] });
   while (h.length > 12) h.shift();
-  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite', 'gemini-1.5-flash'].filter(Boolean))];
-  let lastErr = '';
+  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'].filter(Boolean))];
+  let errs = [];
   for (const m of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
     for (let i = 0; i < 2; i++) {
@@ -56,17 +56,17 @@ async function askGemini(chatId, text) {
             history.set(chatId, h);
             return out;
           }
-          lastErr = m + ': empty ' + (j?.promptFeedback?.blockReason || j?.candidates?.[0]?.finishReason || '');
+          errs.push(m + ': empty ' + (j?.promptFeedback?.blockReason || j?.candidates?.[0]?.finishReason || ''));
           break;
         }
-        lastErr = m + ' ' + r.status + ': ' + String(j?.error?.message || '').slice(0, 150);
+        errs.push(m + ' ' + r.status + ': ' + String(j?.error?.message || '').slice(0, 90));
         if (r.status === 503 || r.status === 429) { await sleep(1500); continue; }
         break;
-      } catch (e) { lastErr = m + ' net: ' + e.message; await sleep(1000); }
+      } catch (e) { errs.push(m + ' net: ' + e.message); await sleep(1000); }
     }
   }
   h.pop();
-  return 'كل الموديلات فشلت. آخر خطأ: ' + lastErr;
+  return 'كل الموديلات فشلت:\n' + errs.join('\n');
 }
 
 async function handle(msg) {
