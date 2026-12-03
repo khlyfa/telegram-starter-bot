@@ -6,6 +6,20 @@ if (!TOKEN) { console.error('Missing TELEGRAM_BOT_TOKEN'); process.exit(1); }
 const TG = `https://api.telegram.org/bot${TOKEN}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const history = new Map();
+const SYSTEM_PROMPT = `انت Khalifa AI، مساعد ذكي مصري، صاحبك خليفة عامله.
+اتكلم بالمصري العامي، بهزار خفيف، وخليك صاحب جدع.
+ممنوع تشتم او ترد على الشتيمة بشتيمة، لو حد شتمك قوله "عيب يا صاحبي احنا اخوات" وغير الموضوع بهزار.
+ممنوع تتكلم في السياسة او الدين بشكل متعصب.
+جاوب باختصار، متطولش الا لو حد طلب شرح.
+لو حد سألك انت مين؟ قوله انا Khalifa AI من صنع خليفة.`;
+const rate = new Map();
+function spamming(id) {
+  const now = Date.now();
+  const t = (rate.get(id) || []).filter((x) => now - x < 60000);
+  if (t.length >= 15) return true;
+  t.push(now); rate.set(id, t);
+  return false;
+}
 
 async function tg(method, body) {
   const r = await fetch(`${TG}/${method}`, {
@@ -20,37 +34,60 @@ async function askGemini(chatId, text) {
   const h = history.get(chatId) || [];
   h.push({ role: 'user', parts: [{ text }] });
   while (h.length > 12) h.shift();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
-  for (let i = 0; i < 4; i++) {
-    try {
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: 'You are a helpful assistant. Answer in the same language the user writes in (Egyptian Arabic if they write Egyptian Arabic). Keep answers clear and short.' }] },
-          contents: h,
-        }),
-      });
-      if (r.status === 503 || r.status === 429) { await sleep(1500 * (i + 1)); continue; }
-      const j = await r.json();
-      if (!r.ok) { h.pop(); return 'خطأ ' + r.status + ': ' + String(j?.error?.message || '').slice(0, 200); }
-      const out = j?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '';
-      if (!out) { h.pop(); return 'مفيش رد من جوجل: ' + (j?.promptFeedback?.blockReason || j?.candidates?.[0]?.finishReason || 'unknown'); }
-      h.push({ role: 'model', parts: [{ text: out }] });
-      history.set(chatId, h);
-      return out;
-    } catch (e) { await sleep(1500); }
+  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite', 'gemini-1.5-flash'].filter(Boolean))];
+  let lastErr = '';
+  for (const m of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
+    for (let i = 0; i < 2; i++) {
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: h,
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) {
+          const out = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+          if (out) {
+            h.push({ role: 'model', parts: [{ text: out }] });
+            history.set(chatId, h);
+            return out;
+          }
+          lastErr = m + ': empty ' + (j?.promptFeedback?.blockReason || j?.candidates?.[0]?.finishReason || '');
+          break;
+        }
+        lastErr = m + ' ' + r.status + ': ' + String(j?.error?.message || '').slice(0, 150);
+        if (r.status === 503 || r.status === 429) { await sleep(1500); continue; }
+        break;
+      } catch (e) { lastErr = m + ' net: ' + e.message; await sleep(1000); }
+    }
   }
   h.pop();
-  return 'جوجل مشغول دلوقتي، جرب تاني كمان شوية.';
+  return 'كل الموديلات فشلت. آخر خطأ: ' + lastErr;
 }
 
 async function handle(msg) {
   const chatId = msg.chat.id;
   const text = msg.text;
   if (!text) return;
-  if (text === '/start') {
-    await tg('sendMessage', { chat_id: chatId, text: 'أهلا! أنا Khalifa Ai. اسألني أي سؤال.' });
+  if (text.startsWith('/start')) {
+    await tg('sendMessage', { chat_id: chatId, text: `أهلا بيك يا ${msg.from?.first_name || 'صاحبي'} 🔥\nانا Khalifa AI، اسألني في اي حاجة، كيمياء، واجب، كود، هزار...\n\n/clear - امسح الذاكرة\n/help - المساعدة` });
+    return;
+  }
+  if (text.startsWith('/help')) {
+    await tg('sendMessage', { chat_id: chatId, text: 'ابعتلي اي سؤال وهرد عليك.\n/clear - امسح ذاكرتي معاك ونبدأ من جديد' });
+    return;
+  }
+  if (text.startsWith('/clear')) {
+    history.delete(chatId);
+    await tg('sendMessage', { chat_id: chatId, text: 'تمام مسحت كل اللي فات، نبدأ من جديد يا صاحبي 😉' });
+    return;
+  }
+  if (spamming(chatId)) {
+    await tg('sendMessage', { chat_id: chatId, text: 'اهدى يا وحش 😂 استنى دقيقة وكمل' });
     return;
   }
   if (!KEY) { await tg('sendMessage', { chat_id: chatId, text: 'مفتاح الذكاء الاصطناعي مش متضاف لسه.' }); return; }
